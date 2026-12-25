@@ -2482,7 +2482,7 @@ function readAny(file, onProgress){
    API 키는 이 파일에 없습니다 — 구글 Apps Script 중계서버가 들고 있습니다.
    ========================================================= */
 
-var AI_PROXY = '';   /* ← Apps Script 중계서버 주소(.../exec)를 여기에 붙여 넣으세요 */
+var AI_PROXY = 'https://script.google.com/macros/s/AKfycbxeg_2bpGDx5kiHnQbyYuMeEUgyRoIyBi5MIINLshHG6Ykg9hxqJag1N4OSh5TW2_hx/exec';   /* Apps Script 중계서버 (키는 그 안에 숨겨져 있음) */
 
 function aiUrl(){
   try { return localStorage.getItem('aiProxy') || AI_PROXY; } catch (e){ return AI_PROXY; }
@@ -2609,11 +2609,18 @@ function sumItems(items){
   return (items || []).reduce(function(s, it){ return s + it.qty * it.unit; }, 0);
 }
 
+/* 읽은 값이 견적서에 적힌 합계와 맞는가.
+   합계에 배송비가 들어 있는 양식이 많아 둘 다 비교함 */
+function matchesTotal(items, shipping, total){
+  if (!total) return false;
+  var sum = sumItems(items);
+  return Math.abs(sum - total) <= 1 || Math.abs(sum + (shipping || 0) - total) <= 1;
+}
 /* AI 를 불러야 하는 상황인지 */
 function needsAI(r){
   if (!r || !r.items || !r.items.length) return true;
-  if (r.declaredTotal && Math.abs(sumItems(r.items) - r.declaredTotal) > 1) return true;
-  return false;
+  if (!r.declaredTotal) return false;
+  return !matchesTotal(r.items, r.shipping, r.declaredTotal);
 }
 
 /* 한 파일을 AI 로 읽기. 답이 합계와 안 맞으면 좋은 모델로 한 번 더 */
@@ -2626,7 +2633,7 @@ async function readByAi(file, onProgress){
   try { first = await aiAsk(payload, false); } catch (e){ first = null; }
 
   var good = first && first.declaredTotal
-           ? Math.abs(sumItems(first.items) - first.declaredTotal) <= 1
+           ? matchesTotal(first.items, first.shipping, first.declaredTotal)
            : !!(first && first.items.length);
   if (good) return first;
 
