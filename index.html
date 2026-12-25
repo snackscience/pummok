@@ -1241,6 +1241,7 @@ function parseQuote(items, fileName){
     var w = i.w || (String(i.str).length * (i.h || 10) * 0.5);
     return {t:i.str, x0:i.x, x1:i.x + w, yc:-i.y, h:i.h || 10};
   }));
+  if (g.declaredTotal && !res.declaredTotal) res.declaredTotal = g.declaredTotal;
   var pick = betterByTotal(res, g);
   if (pick){
     res.items = pick.items;
@@ -1570,6 +1571,7 @@ async function readScannedPdf(doc, fileName, onProgress){
         });
         var one = parseScanTable(ws, fileName);
         fixByTotal(one);                            // 견적서 합계로 자릿수 오류 바로잡기
+        if (one.declaredTotal && !res.declaredTotal) res.declaredTotal = one.declaredTotal;
         cv.width = cv.height = 0;                   // 메모리 즉시 반납
         var sum = one.items.reduce(function(s, it){ return s + it.qty * it.unit; }, 0);
         if (one.items.length && (!best || one.items.length > best.items.length)) best = one;
@@ -1690,6 +1692,7 @@ function parseGrid(grids, fileName){
     var one = analyzeGrid(g);
     if (one.items.length && (!gbest || one.items.length > gbest.items.length)) gbest = one;
   });
+  if (gbest && gbest.declaredTotal && !res.declaredTotal) res.declaredTotal = gbest.declaredTotal;
   var pick2 = betterByTotal(res, gbest);
   if (pick2){
     res.items = pick2.items;
@@ -2495,14 +2498,21 @@ function aiOn(){
 var AI_PROMPT =
   '다음은 학교에서 물품을 사려고 받은 견적서 또는 쇼핑몰 장바구니 화면입니다.\n' +
   '적혀 있는 품목을 빠짐없이 찾아 정리해 주세요.\n\n' +
-  '규칙\n' +
-  '- name : 품목 이름. 옵션이나 규격이 다음 줄에 이어져 있으면 함께 붙입니다.\n' +
-  '- spec : 규격이 따로 적혀 있으면 넣고, 없으면 빈 문자열.\n' +
-  '- unit : 단위(개·권·박스 등)가 적혀 있으면 넣고, 없으면 빈 문자열.\n' +
-  '- qty  : 수량. 정수로. 적혀 있지 않으면 1.\n' +
-  '- price: 한 개당 금액(원). 총액만 적혀 있으면 총액 ÷ 수량.\n' +
-  '- 합계·소계·총액·부가세·공급가액 줄은 품목이 아닙니다. total 에 넣습니다.\n' +
-  '- 배송비·택배비는 품목이 아닙니다. shipping 에 넣습니다.\n' +
+  '가장 중요한 규칙\n' +
+  '문서에 실제로 적혀 있는 숫자만 그대로 옮깁니다. 짐작하거나 보기 좋게 바꾸지 마세요.\n' +
+  '특히 수량은 그 품목 줄에 적힌 숫자여야 합니다. 옆 줄의 숫자를 가져오지 마세요.\n\n' +
+  '칸별 설명\n' +
+  '- name  : 품목 이름. 옵션이나 규격이 다음 줄에 이어져 있으면 함께 붙입니다.\n' +
+  '- spec  : 규격이 따로 적혀 있으면 넣고, 없으면 빈 문자열.\n' +
+  '- unit  : 단위(개·권·박스 등)가 적혀 있으면 넣고, 없으면 빈 문자열.\n' +
+  '- qty   : 수량 칸에 적힌 숫자 그대로. 정수. 어디에도 수량이 없을 때만 1.\n' +
+  '- price : 단가 칸에 적힌 숫자 그대로. 단가 칸이 없으면 amount ÷ qty.\n' +
+  '- amount: 그 줄의 금액 칸에 적힌 숫자 그대로. 금액 칸이 없으면 0.\n' +
+  '- total : 문서 아래쪽 합계·총액 칸에 적힌 숫자. 없으면 0.\n' +
+  '- shipping : 배송비·택배비에 적힌 숫자. 없으면 0.\n\n' +
+  '주의\n' +
+  '- 합계·소계·총액·부가세·공급가액 줄은 품목이 아닙니다.\n' +
+  '- 배송비도 품목이 아닙니다.\n' +
   '- 할인율(%)과 적립 포인트(P)는 금액이 아닙니다. 할인된 뒤 실제 내는 금액을 씁니다.\n' +
   '- 숫자에는 쉼표나 "원" 같은 글자를 넣지 말고 숫자만 넣습니다.\n' +
   '- 문서에 없는 품목을 지어내지 마세요. 보이는 것만 적습니다.';
@@ -2586,14 +2596,31 @@ async function aiAsk(payload, good){
   var items = (got.items || []).map(function(it){
     var qty = Math.round(Number(it.qty) || 1);
     var price = Number(it.price) || 0;
+    var amount = Number(it.amount) || 0;
     if (qty < 1) qty = 1;
+
+    /* 검산 : 그 줄에 적힌 금액이 수량 × 단가 와 다르면 — 적힌 금액을 기준으로 다시 맞춘다 */
+    var check = false;
+    if (amount > 0 && Math.abs(qty * price - amount) > 1){
+      var p2 = amount / qty;
+      var q2 = price > 0 ? amount / price : 0;
+      if (Math.abs(p2 - Math.round(p2)) < 0.01 && Math.round(p2) > 0){
+        price = Math.round(p2);                       // 수량으로 딱 나뉘면 단가를 고침
+      } else if (q2 >= 1 && q2 <= 9999 && Math.abs(q2 - Math.round(q2)) < 0.01){
+        qty = Math.round(q2);                         // 단가로 딱 나뉘면 수량을 고침
+      } else {
+        check = true;                                 // 어느 쪽도 안 맞으면 표시만
+      }
+    }
     return {
       name: String(it.name || '').replace(/\s+/g, ' ').trim(),
       spec: String(it.spec || '').trim(),
       unitName: String(it.unit || '').trim(),
       qty: qty,
       unit: price,
-      total: qty * price
+      total: qty * price,
+      amount: amount,
+      check: check
     };
   }).filter(function(it){ return it.name && it.total > 0; });
 
@@ -2668,6 +2695,22 @@ async function readByAi(file, onProgress){
    ========================================================= */
 var state = { quotes: [], rows: [] };
 function won(n){ return (Math.round(n * 100) / 100).toLocaleString('ko-KR'); }
+
+/* 읽은 값이 견적서의 합계와 맞는지 알려 주는 꼬리표.
+   맞으면 조용히 아무말도 하지 않고, 어긋나는 때만 얼마가 다른지 알려 줌 */
+function verifyNote(q){
+  if (!q.items || !q.items.length) return '';
+  var bad = q.items.filter(function(it){ return it.check; }).length;
+  if (bad) return ' · ' + bad + '건 숫자 확인 필요';
+  if (!q.declaredTotal) return '';
+  var sum = q.items.reduce(function(s, it){ return s + it.qty * it.unit; }, 0);
+  var ship = q.shipping || 0;
+  if (Math.abs(sum - q.declaredTotal) <= 1 || Math.abs(sum + ship - q.declaredTotal) <= 1){
+    return ' · 합계 일치';
+  }
+  var gap = Math.abs(q.declaredTotal - (sum + ship));
+  return ' · 견적서 합계와 ' + won(gap) + '원 차이';
+}
 function esc(s){ return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
 
 /* 파일 목록 : 읽는 중 / 완료 / 실패 모두 표시 */
@@ -2688,7 +2731,8 @@ function renderFiles(){
     } else {
       cls = 'b-ok'; mark = '✓';
       meta = (q.vendor ? q.vendor + ' · ' : '') + '품목 ' + q.items.length + '건 · 배송비 ' + won(q.shipping) + '원'
-           + (q.how === '구조 분석' ? ' · 새 양식 분석' : (q.how === 'AI 분석' ? ' · AI 분석' : ''));
+           + (q.how === '구조 분석' ? ' · 새 양식 분석' : (q.how === 'AI 분석' ? ' · AI 분석' : ''))
+           + verifyNote(q);
     }
     var kind = q.kind ? '<span class="kind">' + esc(q.kind) + '</span>' : '';
     var el = document.createElement('div');
@@ -2818,6 +2862,7 @@ async function handleFiles(list){
       slots[i].warnings = r.warnings;
       slots[i].kind = r.kind;
       slots[i].how = r.how;
+      slots[i].declaredTotal = r.declaredTotal;
       slots[i].status = 'done';
     } catch (err){
       console.error(err);
@@ -2837,6 +2882,7 @@ async function handleFiles(list){
           slots[i].how = 'AI 분석';
           slots[i].status = 'done';
           slots[i].error = null;
+          slots[i].declaredTotal = ai.declaredTotal;
         }
       } catch (e2){ console.error(e2); }
     }
