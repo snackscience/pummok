@@ -2690,6 +2690,30 @@ async function readByAi(file, onProgress){
   });
 })();
 
+
+/* 사진인가 */
+function isPhoto(file){
+  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || '');
+}
+/* 글자가 없는 스캔 PDF 인지 첫 장만 빠르게 확인 */
+async function isScanPdf(file){
+  if (!/\.pdf$/i.test(file.name || '')) return false;
+  try {
+    var buf = await file.arrayBuffer();
+    var doc = await withTimeout(pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise, 30000, 'PDF 확인');
+    var tc = await (await doc.getPage(1)).getTextContent();
+    var n = tc.items.filter(function(i){ return i.str && i.str.trim() !== ''; }).length;
+    return n < 20;
+  } catch (e){ return false; }
+}
+/* 종이를 찍거나 스캔한 것은 글자 인식보다 AI 가 훨씬 정확합니다.
+   특히 수량 칸은 숫자가 작아 글자 인식이 자주 틀려서, AI 를 먼저 씨니다 */
+async function shouldAskAiFirst(file){
+  if (!aiOn()) return false;
+  if (isPhoto(file)) return true;
+  return await isScanPdf(file);
+}
+
 /* =========================================================
    3. 상태 & 렌더링
    ========================================================= */
@@ -2854,6 +2878,27 @@ async function handleFiles(list){
       slot._prog = function(label, p){ slot.stage = label; slot.progress = p; renderFiles(); };
     })(slots[i]);
     var r = null;
+
+    /* 사진·스캔본은 AI 로 먼저 읽는다 — 수량을 틀리지 않기 위해 */
+    var aiFirst = null;
+    try {
+      if (await shouldAskAiFirst(files[i])){
+        aiFirst = await readByAi(files[i], slots[i]._prog);
+      }
+    } catch (e0){ console.error(e0); }
+
+    if (aiFirst && aiFirst.items.length){
+      slots[i].vendor = isPhoto(files[i]) ? '사진' : '스캔';
+      slots[i].items = aiFirst.items;
+      slots[i].shipping = aiFirst.shipping || 0;
+      slots[i].kind = isPhoto(files[i]) ? '이미지' : '스캔';
+      slots[i].how = 'AI 분석';
+      slots[i].declaredTotal = aiFirst.declaredTotal;
+      slots[i].status = 'done';
+      renderFiles();
+      continue;
+    }
+
     try {
       r = await readAny(files[i], slots[i]._prog);
       slots[i].vendor = r.vendor;
