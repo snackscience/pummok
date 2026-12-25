@@ -87,7 +87,29 @@ function callGemini_(key, model, body) {
     res = fetchGemini_(key, model, payload);
   }
 
+  // 구글 서버가 붐비면(503) 또는 너무 자주 부르면(429) — 잠깐 쉬었다 다시
+  var tries = 0;
+  while (busy_(res.code) && tries < 3) {
+    Utilities.sleep(1500 * (tries + 1));
+    res = fetchGemini_(key, model, payload);
+    tries++;
+  }
+  // 그래도 붐비면 다른 모델로 바꿔 본다
+  if (busy_(res.code)) {
+    var alt = /lite/.test(model) ? MODEL_GOOD : MODEL_FAST;
+    payload.generationConfig.thinkingConfig = { thinkingLevel: /lite/.test(alt) ? 'minimal' : 'low' };
+    var r2 = fetchGemini_(key, alt, payload);
+    if (r2.code === 400 && /thinking/i.test(r2.text)) {
+      delete payload.generationConfig.thinkingConfig;
+      r2 = fetchGemini_(key, alt, payload);
+    }
+    if (r2.code === 200) { model = alt; res = r2; }
+  }
+
   if (res.code !== 200) {
+    if (busy_(res.code)) {
+      return { ok: false, error: '지금 구글 AI 가 붐빕니다. 잠시 뒤에 다시 해 보세요' };
+    }
     var why = '';
     try { why = JSON.parse(res.text).error.message; } catch (e2) { why = res.text.slice(0, 200); }
     return { ok: false, error: 'Gemini 오류 ' + res.code + ' : ' + why };
@@ -105,6 +127,8 @@ function callGemini_(key, model, body) {
 
   return { ok: true, model: model, text: text };
 }
+
+function busy_(code) { return code === 503 || code === 429 || code === 500; }
 
 function fetchGemini_(key, model, payload) {
   var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
