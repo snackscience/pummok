@@ -151,13 +151,14 @@ var SCHEMA_ = {
       items: {
         type: 'OBJECT',
         properties: {
-          name:  { type: 'STRING' },
-          spec:  { type: 'STRING' },
-          unit:  { type: 'STRING' },
-          qty:   { type: 'NUMBER' },
-          price: { type: 'NUMBER' }
+          name:   { type: 'STRING' },
+          spec:   { type: 'STRING' },
+          unit:   { type: 'STRING' },
+          qty:    { type: 'NUMBER' },
+          price:  { type: 'NUMBER' },
+          amount: { type: 'NUMBER' }
         },
-        required: ['name', 'qty', 'price']
+        required: ['name', 'qty', 'price', 'amount']
       }
     },
     shipping: { type: 'NUMBER' },
