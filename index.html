@@ -1420,11 +1420,21 @@ async function hasLocalLib(){
   } catch (e){ localLib = false; }
   return localLib;
 }
+/* 이 브라우저가 SIMD 를 쓸 수 있나 (빠른 엔진을 고르는 기준) */
+function simdOk(){
+  try {
+    return WebAssembly.validate(new Uint8Array(
+      [0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
+  } catch (e){ return false; }
+}
 async function ocrOptions(langPath){
   var o = {langPath: langPath, gzip: true};
   if (await hasLocalLib()){
-    o.corePath = './lib';                       // 글자 인식 엔진도 같은 폴더에서
+    /* 엔진 파일을 콕 집어 지정. 글자(.js) 와 본문(.wasm) 이 나뉘어 있어
+       한 덧어리로 된 빌드보다 2MB 정도 가볍습니다 */
+    o.corePath = './lib/tesseract-core' + (simdOk() ? '-simd' : '') + '-lstm.js';
     o.workerPath = './lib/tesseract.worker.min.js';
+    o.workerBlobURL = false;   /* 일꾼다리(blob) 로 띄우면 엔진이 옆의 .wasm 을 못 찾음 */
   }
   return o;
 }
